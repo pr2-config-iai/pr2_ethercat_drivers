@@ -23,7 +23,7 @@ CallbackReturn FtCleaner::on_init()
 {
   try
   {
-    auto_declare<std::string>("sensor_name", "l_wrist_ft");
+    auto_declare<std::string>("sensor_name", "l_wrist_ft_sensor");
     auto_declare<std::string>("root_link", "base_link");
     auto_declare<std::string>("sensor_frame", "l_force_torque_link");
     // ROS 1: the reaction to gravity ("acceleration"), [0, 0, 9.8] in base_link.
@@ -74,6 +74,13 @@ CallbackReturn FtCleaner::on_configure(const rclcpp_lifecycle::State &)
   offset_samples_ = static_cast<int>(node->get_parameter("offset_samples").as_int());
   const double max_condition = node->get_parameter("max_condition").as_double();
   const auto g = node->get_parameter("gravity_vector").as_double_array();
+  if (sensor_name_ == get_node()->get_name())
+  {
+    // The controller manager takes "<name>/..." for the interfaces a controller of that name exports
+    // and would refuse to activate (D51).
+    RCLCPP_ERROR(logger, "sensor_name '%s' must differ from the controller's name", sensor_name_.c_str());
+    return CallbackReturn::ERROR;
+  }
   if (g.size() != 3 || measurement_samples_ < 1 || offset_samples_ < 1)
   {
     RCLCPP_ERROR(logger, "gravity_vector needs 3 values, measurement_samples and offset_samples at least 1");

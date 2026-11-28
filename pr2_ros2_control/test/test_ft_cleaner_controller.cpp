@@ -244,6 +244,20 @@ TEST_F(FtCleanerTest, RecalibrationInFourPoses)
   EXPECT_LT(zeroedNorm(), 1e-6);
 }
 
+TEST(FtCleanerNames, SensorNameMustDifferFromTheControllerName)
+{
+  // The controller manager would take l_wrist_ft/force.x for an interface the controller exports.
+  auto controller = std::make_shared<pr2_ros2_control::FtCleaner>();
+  controller_interface::ControllerInterfaceParams params;
+  params.controller_name = "l_wrist_ft";
+  params.robot_description = readFile(TEST_URDF);
+  params.update_rate = 1000;
+  params.controller_manager_update_rate = 1000;
+  params.node_options = rclcpp::NodeOptions().parameter_overrides({rclcpp::Parameter("sensor_name", "l_wrist_ft")});
+  ASSERT_EQ(controller->init(params), controller_interface::return_type::OK);
+  EXPECT_NE(controller->configure().id(), State::PRIMARY_STATE_INACTIVE);
+}
+
 TEST_F(FtCleanerTest, UndeterminedRecalibrationKeepsTheFile)
 {
   const std::string before = readFile(params_file_);

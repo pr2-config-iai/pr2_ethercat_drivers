@@ -293,7 +293,7 @@ l_gripper_controller:
     pid: {p: 10000.0, d: 1000.0}
 l_wrist_ft:
   ros__parameters:
-    sensor_name: l_wrist_ft            # the <sensor> of pr2_ros2_control.xacro
+    sensor_name: l_wrist_ft_sensor     # the <sensor> of pr2_ros2_control.xacro; not the controller name (D51)
     root_link: base_link
     sensor_frame: l_force_torque_link
     gravity_vector: [0.0, 0.0, 9.8]    # the reaction to gravity in root_link, as ROS 1
