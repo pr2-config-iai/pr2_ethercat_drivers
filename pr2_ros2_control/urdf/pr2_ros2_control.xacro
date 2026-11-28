@@ -84,6 +84,13 @@
     </xacro:if>
   </xacro:macro>
 
+  <xacro:macro name="pr2_ros2_control_digital_out" params="name digital_out">
+    <gpio name="${name}">
+      <param name="digital_out">${digital_out}</param>
+      <command_interface name="digital_out"/>
+    </gpio>
+  </xacro:macro>
+
   <xacro:macro name="pr2_ros2_control"
                params="interface:=ecat0 allow_unprogrammed:=false commanding_enabled:=false commanded_joints:='' max_effort_fraction:=0.1 min_acceptable_rt_loop_frequency:=750.0 velocity_window:=1">
     <ros2_control name="pr2_ethercat" type="system">
@@ -100,6 +107,21 @@
       </hardware>
       <xacro:pr2_ros2_control_state_joints joints="${pr2_ros2_control_joints}"/>
       <xacro:pr2_ros2_control_actuator_gpios actuators="${pr2_ros2_control_calibrated_actuators}"/>
+      <!-- Camera triggers and texture projector (D57), for the controllers in
+           config/camera_trigger_controllers.yaml. Only written while a controller has claimed them. -->
+      <xacro:pr2_ros2_control_digital_out name="head_camera_trigger_output" digital_out="led_projector"/>
+      <xacro:pr2_ros2_control_digital_out name="projector_trigger_output" digital_out="led_projector_digital_out_M"/>
+      <xacro:pr2_ros2_control_digital_out name="prosilica_inhibit_output" digital_out="led_projector_digital_out_L0"/>
+      <xacro:pr2_ros2_control_digital_out name="r_forearm_cam_trigger_output" digital_out="r_wrist_l_motor"/>
+      <xacro:pr2_ros2_control_digital_out name="l_forearm_cam_trigger_output" digital_out="l_wrist_l_motor"/>
+      <gpio name="led_projector">
+        <param name="projector">led_projector</param>
+        <command_interface name="enable"/>
+        <command_interface name="current"/>
+        <command_interface name="pulse_replicator"/>
+        <state_interface name="rising_timestamp_us"/>
+        <state_interface name="falling_timestamp_us"/>
+      </gpio>
       <!-- The left wrist force/torque sensor (D50), read by the ft_cleaner controller. Its values
            come from ethercat_hardware with config/ft.yaml (D48), NaN without. -->
       <sensor name="l_wrist_ft_sensor">

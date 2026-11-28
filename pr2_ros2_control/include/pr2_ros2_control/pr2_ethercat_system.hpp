@@ -46,6 +46,13 @@
  *  that transmission. A joint whose <joint>/calibrated is claimed gets the effort of its
  *  controller even while not calibrated (the calibration controller moves it to find the switch);
  *  other uncalibrated joints get none.
+ *
+ * Camera triggers and texture projector (D57): a <gpio> with <param name="digital_out"> is a digital
+ * output of ethercat_hardware (command interface digital_out, 0 to 255), one with
+ * <param name="projector"> a projector board (commands enable, current in A and pulse_replicator;
+ * states rising_timestamp_us and falling_timestamp_us). They are only written while a controller
+ * has claimed them, which needs commanding. A released digital output keeps its value, as in ROS 1;
+ * a released projector is switched off. Outputs that are not on the chain can't be claimed.
  */
 #ifndef PR2_ROS2_CONTROL__PR2_ETHERCAT_SYSTEM_HPP_
 #define PR2_ROS2_CONTROL__PR2_ETHERCAT_SYSTEM_HPP_
@@ -58,6 +65,7 @@
 #include <set>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <hardware_interface/system_interface.hpp>
@@ -74,7 +82,9 @@ class EthercatHardware;
 namespace pr2_hardware_interface
 {
 class Actuator;
+class DigitalOut;
 class ForceTorque;
+class Projector;
 }  // namespace pr2_hardware_interface
 
 namespace pr2_mechanism_model
@@ -146,10 +156,23 @@ private:
     hardware_interface::StateInterface::SharedPtr axes[6];
   };
 
+  // One per <gpio> with the parameter digital_out or projector (D57); one of the two is set if it
+  // is on the chain. Commands: digital_out, or enable, current and pulse_replicator.
+  struct OutputHandles
+  {
+    pr2_hardware_interface::DigitalOut *digital_out = nullptr;
+    pr2_hardware_interface::Projector *projector = nullptr;
+    hardware_interface::CommandInterface::SharedPtr commands[3];
+    hardware_interface::StateInterface::SharedPtr rising_timestamp, falling_timestamp;
+    bool claimed[3] = {false, false, false};
+  };
+
   bool fetchRobotDescription(std::string &urdf) const;
   bool configureCommanding();
   bool configureActuatorInterfaces();
   void configureFtSensors();
+  void configureOutputs();
+  void applyOutputCommands();
   void applyCalibrationCommands();
   bool loopTooSlow();
   void shutdownHardware();
@@ -177,6 +200,9 @@ private:
   std::vector<ActuatorHandles> actuator_handles_;  // in the order of info_.gpios
   std::map<std::string, size_t> zero_offset_command_index_;  // "<actuator>/zero_offset" -> actuator_handles_ index
   std::vector<FtSensorHandles> ft_sensors_;  // in the order of info_.sensors
+  std::vector<OutputHandles> outputs_;
+  // "<gpio>/<command>" -> outputs_ index and command index
+  std::map<std::string, std::pair<size_t, size_t>> output_command_index_;
   bool ethercat_initialized_once_ = false;
   // Non-realtime thread that calls EthercatHardware::collectDiagnostics() once a second while
   // active, like ROS 1 pr2_ethercat's diagnosticLoop (motor board mailbox diagnostics, device count).

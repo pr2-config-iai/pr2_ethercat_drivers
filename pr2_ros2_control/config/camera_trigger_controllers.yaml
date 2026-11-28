@@ -1,0 +1,65 @@
+# ROS 1 pr2_controller_configuration's pr2_camera_projector_trigger_controllers.xml and the forearm
+# camera triggers (decision D57 of pr2_ros2); values unchanged. Not in controllers.yaml and not
+# started by default: pr2.launch.py's stereo_cameras and forearm_cameras arguments spawn them
+# with this file as --param-file.
+#
+# digital_output and actuator are the <gpio> names of urdf/pr2_ros2_control.xacro (there with the
+# EtherCAT names that ROS 1 used here). They need commanding_enabled. ROS 1's times, values and
+# topics were strings, here they are arrays. The topic "-" publishes nothing.
+
+# Switches the texture projector on (27 A) when it is active.
+projector_controller:
+  ros__parameters:
+    type: ethercat_trigger_controllers/ProjectorController
+    actuator: led_projector
+    current: 27.0
+
+projector_trigger:
+  ros__parameters:
+    type: ethercat_trigger_controllers/MultiTriggerController
+    digital_output: projector_trigger_output
+    period: 1.0
+    zero_offset: 0.0
+    times: [0.0]
+    values: [14]
+    topics: ["-"]
+
+head_camera_trigger:
+  ros__parameters:
+    type: ethercat_trigger_controllers/MultiTriggerController
+    digital_output: head_camera_trigger_output
+    period: 0.08
+    zero_offset: 0.0
+    times: [0.0]
+    values: [0]
+    topics: ["-"]
+
+prosilica_inhibit_projector_controller:
+  ros__parameters:
+    type: ethercat_trigger_controllers/MultiTriggerController
+    digital_output: prosilica_inhibit_output
+    period: 1.0
+    zero_offset: 0.0
+    times: [0.0]
+    values: [0]
+    topics: ["-"]
+
+r_forearm_cam_trigger:
+  ros__parameters:
+    type: ethercat_trigger_controllers/MultiTriggerController
+    digital_output: r_forearm_cam_trigger_output
+    period: 0.08
+    zero_offset: 0.0
+    times: [0.0]
+    values: [0]
+    topics: ["-"]
+
+l_forearm_cam_trigger:
+  ros__parameters:
+    type: ethercat_trigger_controllers/MultiTriggerController
+    digital_output: l_forearm_cam_trigger_output
+    period: 0.08
+    zero_offset: 0.0
+    times: [0.0]
+    values: [0]
+    topics: ["-"]

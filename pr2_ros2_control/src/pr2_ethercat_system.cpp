@@ -1,3 +1,4 @@
+#include "pr2_ros2_control/output_commands.hpp"
 #include "pr2_ros2_control/pr2_ethercat_system.hpp"
 
 #include <tinyxml.h>
@@ -49,6 +50,23 @@ std::set<std::string> parseNames(const std::string &value)
   std::set<std::string> names;
   for (std::string n; ss >> n;) names.insert(n);
   return names;
+}
+
+// A <gpio> that is a digital output or a projector (D57), not an actuator.
+bool isOutput(const hardware_interface::ComponentInfo &gpio)
+{
+  return gpio.parameters.count("digital_out") || gpio.parameters.count("projector");
+}
+
+const char *const PROJECTOR_COMMANDS[] = {"enable", "current", "pulse_replicator"};
+
+std::set<std::string> outputCommands(const hardware_interface::ComponentInfo &gpio)
+{
+  if (gpio.parameters.count("projector"))
+  {
+    return {std::begin(PROJECTOR_COMMANDS), std::end(PROJECTOR_COMMANDS)};
+  }
+  return {"digital_out"};
 }
 
 double steadySeconds()
@@ -117,9 +135,31 @@ CallbackReturn Pr2EthercatSystem::on_init(const hardware_interface::HardwareComp
     }
   }
 
-  // <gpio> entries are actuators (checked against the chain in on_configure).
+  // <gpio> entries are digital outputs, projectors (D57), or else actuators (checked against the
+  // chain in on_configure).
   for (const auto &gpio : info_.gpios)
   {
+    if (isOutput(gpio))
+    {
+      const bool projector = gpio.parameters.count("projector") > 0;
+      const std::set<std::string> commands = outputCommands(gpio);
+      std::set<std::string> found;
+      for (const auto &ci : gpio.command_interfaces) found.insert(ci.name);
+      bool ok = found == commands && !(projector && gpio.parameters.count("digital_out"));
+      for (const auto &si : gpio.state_interfaces)
+      {
+        ok = ok && projector && (si.name == "rising_timestamp_us" || si.name == "falling_timestamp_us");
+      }
+      if (!ok)
+      {
+        RCLCPP_ERROR(get_logger(), "GPIO '%s': needs either <param name=\"digital_out\"> with the command interface "
+                     "digital_out, or <param name=\"projector\"> with the command interfaces enable, current and "
+                     "pulse_replicator (state interfaces: rising_timestamp_us, falling_timestamp_us).",
+                     gpio.name.c_str());
+        return CallbackReturn::ERROR;
+      }
+      continue;
+    }
     for (const auto &ci : gpio.command_interfaces)
     {
       if (ci.name != "zero_offset")
@@ -372,6 +412,7 @@ CallbackReturn Pr2EthercatSystem::on_configure(const rclcpp_lifecycle::State &)
                 not_exported.str().c_str());
   }
   configureFtSensors();
+  configureOutputs();
   if (!configureCommanding() || !configureActuatorInterfaces())
   {
     shutdownHardware();
@@ -509,6 +550,50 @@ void Pr2EthercatSystem::configureFtSensors()
   }
 }
 
+void Pr2EthercatSystem::configureOutputs()
+{
+  outputs_.clear();
+  output_command_index_.clear();
+  for (const auto &gpio : info_.gpios)
+  {
+    if (!isOutput(gpio))
+    {
+      continue;
+    }
+    OutputHandles o;
+    const bool projector = gpio.parameters.count("projector") > 0;
+    const std::string device = gpio.parameters.at(projector ? "projector" : "digital_out");
+    if (projector)
+    {
+      o.projector = ec_->hw_->getProjector(device);
+      for (size_t i = 0; i < std::size(PROJECTOR_COMMANDS); ++i)
+      {
+        const std::string name = gpio.name + "/" + PROJECTOR_COMMANDS[i];
+        o.commands[i] = get_command_interface_handle(name);
+        output_command_index_[name] = {outputs_.size(), i};
+      }
+      for (const auto &si : gpio.state_interfaces)
+      {
+        (si.name == "rising_timestamp_us" ? o.rising_timestamp : o.falling_timestamp) =
+          get_state_interface_handle(gpio.name + "/" + si.name);
+      }
+    }
+    else
+    {
+      o.digital_out = ec_->hw_->getDigitalOut(device);
+      o.commands[0] = get_command_interface_handle(gpio.name + "/digital_out");
+      output_command_index_[gpio.name + "/digital_out"] = {outputs_.size(), 0};
+    }
+    if (!o.digital_out && !o.projector)
+    {
+      // Only the cameras need them, so the robot starts without.
+      RCLCPP_WARN(get_logger(), "GPIO '%s': no %s '%s' on the EtherCAT chain; controllers can't use it.",
+                  gpio.name.c_str(), projector ? "projector" : "digital output", device.c_str());
+    }
+    outputs_.push_back(o);
+  }
+}
+
 bool Pr2EthercatSystem::configureActuatorInterfaces()
 {
   actuator_handles_.clear();
@@ -516,6 +601,10 @@ bool Pr2EthercatSystem::configureActuatorInterfaces()
   std::vector<std::string> unknown;
   for (const auto &gpio : info_.gpios)
   {
+    if (isOutput(gpio))
+    {
+      continue;  // configureOutputs()
+    }
     ActuatorHandles a;
     a.actuator = ec_->hw_->getActuator(gpio.name);
     if (!a.actuator)
@@ -702,6 +791,8 @@ void Pr2EthercatSystem::shutdownHardware()
   halt_motors_service_.reset();
   handles_.clear();
   actuator_handles_.clear();
+  outputs_.clear();
+  output_command_index_.clear();
   state_.reset();
   robot_.reset();
   if (ec_)
@@ -787,6 +878,14 @@ return_type Pr2EthercatSystem::read(const rclcpp::Time &, const rclcpp::Duration
     if (a.zero_offset) std::ignore = set_state(a.zero_offset, st.zero_offset_, false);
   }
 
+  for (const auto &o : outputs_)
+  {
+    if (!o.projector) continue;
+    const auto &st = o.projector->state_;
+    if (o.rising_timestamp) std::ignore = set_state(o.rising_timestamp, double(st.rising_timestamp_us_), false);
+    if (o.falling_timestamp) std::ignore = set_state(o.falling_timestamp, double(st.falling_timestamp_us_), false);
+  }
+
   // Force/torque sensors: the newest of this cycle's samples, as ROS 1's /ft topic (D50).
   for (const auto &f : ft_sensors_)
   {
@@ -844,6 +943,17 @@ return_type Pr2EthercatSystem::prepare_command_mode_switch(const std::vector<std
       }
       continue;
     }
+    else if (const auto out = output_command_index_.find(name); out != output_command_index_.end())
+    {
+      const auto &o = outputs_[out->second.first];
+      if (!commanding_enabled_ || (!o.digital_out && !o.projector))
+      {
+        RCLCPP_ERROR(get_logger(), "Refusing to give %s to a controller: %s.", name.c_str(),
+                     commanding_enabled_ ? "it is not on the EtherCAT chain" : "commanding is not enabled");
+        return return_type::ERROR;
+      }
+      continue;
+    }
     else
     {
       continue;  // not ours
@@ -875,9 +985,21 @@ return_type Pr2EthercatSystem::perform_command_mode_switch(const std::vector<std
     {
       actuator_handles_[it->second].claimed = start && actuator_handles_[it->second].commandable;
     }
+    if (const auto out = output_command_index_.find(name); out != output_command_index_.end())
+    {
+      outputs_[out->second.first].claimed[out->second.second] = start && commanding_enabled_;
+    }
   };
   for (const auto &name : stop_interfaces) mark(name, false);
   for (const auto &name : start_interfaces) mark(name, true);
+  // After both, so that a restart in one switch (D26) leaves the projector on.
+  for (const auto &name : stop_interfaces)
+  {
+    const auto out = output_command_index_.find(name);
+    if (out == output_command_index_.end()) continue;
+    const auto &o = outputs_[out->second.first];
+    if (o.projector && !(o.claimed[0] && o.claimed[1] && o.claimed[2])) stopProjector(*o.projector);
+  }
   return return_type::OK;
 }
 
@@ -935,6 +1057,23 @@ void Pr2EthercatSystem::applyCalibrationCommands()
   }
 }
 
+void Pr2EthercatSystem::applyOutputCommands()
+{
+  for (const auto &o : outputs_)
+  {
+    double v[3] = {0.0, 0.0, 0.0};
+    if (o.digital_out && o.claimed[0] && get_command(o.commands[0], v[0], false))
+    {
+      applyDigitalOut(*o.digital_out, v[0]);
+    }
+    else if (o.projector && o.claimed[0] && o.claimed[1] && o.claimed[2] && get_command(o.commands[0], v[0], false) &&
+             get_command(o.commands[1], v[1], false) && get_command(o.commands[2], v[2], false))
+    {
+      applyProjector(*o.projector, v[0], v[1], v[2]);
+    }
+  }
+}
+
 return_type Pr2EthercatSystem::write(const rclcpp::Time &, const rclcpp::Duration &)
 {
   if (!ec_)
@@ -946,6 +1085,7 @@ return_type Pr2EthercatSystem::write(const rclcpp::Time &, const rclcpp::Duratio
     // ROS 1's calibration controllers set zero offsets and calibrated flags in their update,
     // before the controller manager enforced the limits (which depend on calibrated_).
     applyCalibrationCommands();
+    applyOutputCommands();
     // ROS 1 pr2_controller_manager::update: zero all efforts, apply the controllers' commands,
     // enforce the joint limits, propagate through the transmissions (which enables the actuators).
     state_->zeroCommands();

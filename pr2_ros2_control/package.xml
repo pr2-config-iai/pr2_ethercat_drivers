@@ -40,6 +40,7 @@
   <test_depend>ament_cmake_gtest</test_depend>
   <test_depend>xacro</test_depend>
 
+  <exec_depend>ethercat_trigger_controllers</exec_depend>
   <exec_depend>joint_state_broadcaster</exec_depend>
   <exec_depend>pr2_mechanism_controllers</exec_depend>
   <exec_depend>robot_state_publisher</exec_depend>
