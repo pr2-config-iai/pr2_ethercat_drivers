@@ -101,20 +101,19 @@ CallbackReturn FtCleaner::on_configure(const rclcpp_lifecycle::State &)
     estimator_ = FtLoadEstimator(max_condition);
     if (params_file_.empty())
     {
-      RCLCPP_WARN(logger, "No params_file: offset, mass and centre of mass are 0 until a tare or recalibration "
+      RCLCPP_WARN(logger, "No params_file: offset, mass and centre of mass are 0 until a calibration "
                   "(which then cannot be saved).");
-      saved_load_ = FtLoad();
+      current_load_ = FtLoad();
     }
-    else if (!loadFtLoad(params_file_, saved_load_, error))
+    else if (!loadFtLoad(params_file_, current_load_, error))
     {
       RCLCPP_WARN(logger, "%s; offset, mass and centre of mass are 0, please calibrate the sensor.", error.c_str());
-      saved_load_ = FtLoad();
+      current_load_ = FtLoad();
     }
     else
     {
-      logLoad("Parameters loaded from " + params_file_, saved_load_);
+      logLoad("Parameters loaded from " + params_file_, current_load_);
     }
-    current_load_ = saved_load_;
     load_.writeFromNonRT(current_load_);
   }
 
@@ -266,11 +265,9 @@ void FtCleaner::processMeasurement()
   {
     current_load_.offset = tareOffset(m.ft, current_load_, m.a);
     load_.writeFromNonRT(current_load_);
-    saved_load_ = current_load_;
-    std::string message;
-    save(current_load_, message);
-    logLoad("Offset updated from " + std::to_string(m.samples) + " samples at rest" +
-            (message.empty() ? "" : " (" + message + ")"), current_load_);
+    // Not saved (D52): the offset drifts, the next use tares again; the file keeps mass and centre
+    // of mass and the calibration's offset as a start value.
+    logLoad("Offset updated from " + std::to_string(m.samples) + " samples at rest (not saved)", current_load_);
     setMode(IDLE);
     return;
   }
@@ -321,6 +318,7 @@ void FtCleaner::onRecalibrationStart(const std_srvs::srv::Trigger::Request::Shar
     std::lock_guard<std::mutex> lock(mutex_);
     estimator_.clear();
     last_result_ = FtLoadEstimator::Result();
+    before_calibration_ = current_load_;
   }
   setMode(RECALIBRATE);
   RCLCPP_INFO(get_node()->get_logger(), "recalibration started: hold the gripper still in at least 3 clearly "
@@ -342,7 +340,7 @@ void FtCleaner::onRecalibrationStop(const std_srvs::srv::Trigger::Request::Share
   const auto logger = get_node()->get_logger();
   if (!last_result_.determined)
   {
-    current_load_ = saved_load_;
+    current_load_ = before_calibration_;
     load_.writeFromNonRT(current_load_);
     res->success = false;
     res->message = "Not determined from " + std::to_string(estimator_.size()) +
@@ -350,7 +348,6 @@ void FtCleaner::onRecalibrationStop(const std_srvs::srv::Trigger::Request::Share
     RCLCPP_WARN(logger, "recalibration stopped: %s", res->message.c_str());
     return;
   }
-  saved_load_ = current_load_;
   std::string message;
   res->success = save(current_load_, message);
   std::ostringstream ss;

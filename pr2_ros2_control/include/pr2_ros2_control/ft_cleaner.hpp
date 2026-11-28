@@ -9,11 +9,14 @@
 //
 // Services (Trigger, ROS 1's ft_cleaner services renamed, on the controller's node):
 //   ~/tare                 (update_offset) once the chain is still, averages offset_samples and sets the
-//                          offset so that zeroed is 0; keeps mass and centre of mass; saves.
+//                          offset so that zeroed is 0; keeps mass and centre of mass. Not saved
+//                          (D52): the offset drifts, tare before each use.
 //   ~/calibration_start    (recalibration_start) estimate offset, mass and centre of mass: every time the chain has
 //                          been still for time_till_record, measurement_samples are averaged into
 //                          one measurement. Move the arm to different orientations between them.
-//   ~/calibration_stop     (recalibration_stop) saves the estimate if it is determined, otherwise keeps the previous one.
+//   ~/calibration_stop     (recalibration_stop) saves the estimate (mass, centre of mass and the
+//                          offset as a start value) if it is determined, otherwise keeps the
+//                          previous parameters.
 #ifndef PR2_ROS2_CONTROL__FT_CLEANER_HPP_
 #define PR2_ROS2_CONTROL__FT_CLEANER_HPP_
 
@@ -97,7 +100,7 @@ private:
 
   // Non-realtime state (services and timer run in the controller manager's executor threads)
   std::mutex mutex_;
-  FtLoad saved_load_;     // the load in params_file
+  FtLoad before_calibration_;  // restored if a calibration is not determined
   FtLoad current_load_;   // the load in use
   FtLoadEstimator estimator_;
   FtLoadEstimator::Result last_result_;

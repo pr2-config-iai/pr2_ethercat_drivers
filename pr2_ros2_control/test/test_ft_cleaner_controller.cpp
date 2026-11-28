@@ -1,5 +1,6 @@
 // The FtCleaner controller (D50) with fake state interfaces and the PR2 description: the zeroed
-// wrench it publishes (~/wrench), the tare (~/tare) and a recalibration in four poses, both saved.
+// wrench it publishes (~/wrench), the tare (~/tare, not saved, D52) and a recalibration in four
+// poses (saved).
 #include <gtest/gtest.h>
 
 #include <chrono>
@@ -190,8 +191,9 @@ protected:
   double t_ = 100.0;
 };
 
-TEST_F(FtCleanerTest, TareMakesZeroedZeroAndIsSaved)
+TEST_F(FtCleanerTest, TareMakesZeroedZeroAndIsNotSaved)
 {
+  const std::string before = readFile(params_file_);
   const std::vector<double> q = {0.27, 0.38, 0.15, 1.85, -1.96, 4.21, 0.08, -0.01};
   pose(q, 0.0);
   run(0.1);
@@ -207,10 +209,14 @@ TEST_F(FtCleanerTest, TareMakesZeroedZeroAndIsSaved)
   spinFor(0.2);  // the timer takes the measurement
   EXPECT_LT(zeroedNorm(), 1e-6);
 
-  FtLoad saved;
-  std::string error;
-  ASSERT_TRUE(pr2_ros2_control::loadFtLoad(params_file_, saved, error)) << error;
-  EXPECT_LT((saved.offset - trueLoad().offset).norm(), 1e-6);
+  EXPECT_EQ(readFile(params_file_), before);  // the tare is not saved (D52)
+
+  // A calibration that is not determined restores the tared offset, not the file's.
+  ASSERT_TRUE(call("/l_wrist_ft/calibration_start"));
+  run(1.3);
+  spinFor(0.15);
+  EXPECT_FALSE(call("/l_wrist_ft/calibration_stop"));
+  EXPECT_LT(zeroedNorm(), 1e-6);
 }
 
 TEST_F(FtCleanerTest, RecalibrationInFourPoses)

@@ -297,7 +297,8 @@ l_wrist_ft:
     root_link: base_link
     sensor_frame: l_force_torque_link
     gravity_vector: [0.0, 0.0, 9.8]    # the reaction to gravity in root_link, as ROS 1
-    # params_file (offset, mass, centre of mass; read at start, written by a tare or recalibration):
+    # params_file (mass, centre of mass, start offset; read at start, written by a calibration, not
+    # by a tare, D52):
     # pr2.launch.py passes config/l_wrist_ft_params.yaml of the source checkout.
     time_till_record: 1.0              # s still before a recalibration measurement (ROS 1)
     not_moving_threshold: 0.2          # rad/s, norm of the chain's joint velocities (ROS 1: all joints)

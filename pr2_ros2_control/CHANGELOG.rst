@@ -6,7 +6,7 @@ Changelog for package pr2_ros2_control
 ------------------
 * New controller ``pr2_ros2_control/FtCleaner`` (D50), ROS 1's ``wrist_ft_sensor_cleaner`` in
   C++ in the realtime loop, spawned as ``l_wrist_ft``: ``~/wrench`` (ROS 1's ``_zeroed``) and
-  ``~/wrench_unbiased`` (``_clean``), services ``~/tare``, ``~/calibration_start`` and ``_stop``, gravity from the chain's
+  ``~/wrench_unbiased`` (``_clean``), services ``~/tare`` (in memory, D52), ``~/calibration_start`` and ``_stop``, gravity from the chain's
   joint positions (KDL), averaged measurements and
   an identifiability check, ROS 1's parameter file (``config/l_wrist_ft_params.yaml``). Library
   ``pr2_ft_cleaner_core``; tests ``test_ft_cleaner`` and ``test_ft_cleaner_controller``.
