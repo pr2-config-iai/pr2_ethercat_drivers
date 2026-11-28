@@ -30,6 +30,22 @@
  * set from its URDF <calibration> edge, as ROS 1's calibration controllers do when they start.
  * Joints whose transmission needs calibration but has no stored offset are reported when the
  * component is activated.
+ *
+ * Calibration controllers (pr2_calibration_controllers, D47) work on what ROS 1's calibration
+ * controllers touched directly in the mechanism model:
+ *  - <actuator>/... GPIO state interfaces for each <gpio> named after an actuator:
+ *    actuator_position (ROS 1 Actuator::state_.position_, i.e. with the zero offset applied),
+ *    calibration_reading (0/1), calibration_rising_edge and calibration_falling_edge (the
+ *    boards' latched raw positions of the last switch edges) and zero_offset;
+ *  - <actuator>/zero_offset command interface: a finite value is applied to the actuator in
+ *    write() (ethercat_hardware then stores it on the board, as in ROS 1);
+ *  - <joint>/calibrated command interface: a finite value sets JointState::calibrated_ (>= 0.5)
+ *    for every joint of that joint's transmission (ROS 1 set the joint and the gripper's
+ *    other_joints).
+ *  Both are only applied while a controller has claimed them, and only with commanding enabled for
+ *  that transmission. A joint whose <joint>/calibrated is claimed gets the effort of its
+ *  controller even while not calibrated (the calibration controller moves it to find the switch);
+ *  other uncalibrated joints get none.
  */
 #ifndef PR2_ROS2_CONTROL__PR2_ETHERCAT_SYSTEM_HPP_
 #define PR2_ROS2_CONTROL__PR2_ETHERCAT_SYSTEM_HPP_
@@ -101,13 +117,28 @@ private:
     hardware_interface::StateInterface::SharedPtr position, velocity, effort;
     hardware_interface::StateInterface::SharedPtr calibrated;  // 1: calibrated or needs none
     hardware_interface::CommandInterface::SharedPtr effort_command;
+    hardware_interface::CommandInterface::SharedPtr calibrated_command;  // <joint>/calibrated
     bool commanded = false;          // listed in commanded_joints
     bool claimed = false;            // its effort interface is claimed by a controller
+    bool calibrated_claimed = false; // its calibrated command interface is claimed (a calibration controller)
     bool needs_calibration = false;  // its transmission is calibrated by ROS 1 (see reportCalibration)
+    std::vector<pr2_mechanism_model::JointState *> transmission_joints;  // every joint of its transmission
+  };
+
+  // One per <gpio> (named after an actuator): the calibration controllers' view of the actuator.
+  struct ActuatorHandles
+  {
+    pr2_hardware_interface::Actuator *actuator = nullptr;
+    hardware_interface::StateInterface::SharedPtr position, calibration_reading, rising_edge, falling_edge, zero_offset;
+    hardware_interface::CommandInterface::SharedPtr zero_offset_command;
+    bool commandable = false;  // an actuator of a commanded transmission
+    bool claimed = false;      // zero_offset command claimed by a controller
   };
 
   bool fetchRobotDescription(std::string &urdf) const;
   bool configureCommanding();
+  bool configureActuatorInterfaces();
+  void applyCalibrationCommands();
   bool loopTooSlow();
   void shutdownHardware();
   void reportCalibration();
@@ -130,6 +161,9 @@ private:
   std::unique_ptr<pr2_mechanism_model::RobotState> state_;
   std::vector<JointHandles> handles_;  // in the order of info_.joints
   std::map<std::string, size_t> effort_command_index_;  // "<joint>/effort" -> handles_ index
+  std::map<std::string, size_t> calibrated_command_index_;  // "<joint>/calibrated" -> handles_ index
+  std::vector<ActuatorHandles> actuator_handles_;  // in the order of info_.gpios
+  std::map<std::string, size_t> zero_offset_command_index_;  // "<actuator>/zero_offset" -> actuator_handles_ index
   bool ethercat_initialized_once_ = false;
   // Non-realtime thread that calls EthercatHardware::collectDiagnostics() once a second while
   // active, like ROS 1 pr2_ethercat's diagnosticLoop (motor board mailbox diagnostics, device count).

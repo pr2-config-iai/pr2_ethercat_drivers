@@ -93,13 +93,13 @@ CallbackReturn Pr2EthercatSystem::on_init(const hardware_interface::HardwareComp
   {
     for (const auto &ci : joint.command_interfaces)
     {
-      if (ci.name != "effort")
+      if (ci.name != "effort" && ci.name != "calibrated")
       {
-        RCLCPP_ERROR(get_logger(), "Joint '%s': unsupported command interface '%s' (only effort).",
+        RCLCPP_ERROR(get_logger(), "Joint '%s': unsupported command interface '%s' (effort, calibrated).",
                      joint.name.c_str(), ci.name.c_str());
         return CallbackReturn::ERROR;
       }
-      with_effort_command.insert(joint.name);
+      if (ci.name == "effort") with_effort_command.insert(joint.name);
     }
     for (const auto &si : joint.state_interfaces)
     {
@@ -107,6 +107,31 @@ CallbackReturn Pr2EthercatSystem::on_init(const hardware_interface::HardwareComp
       {
         RCLCPP_ERROR(get_logger(), "Joint '%s': unsupported state interface '%s' (use position, velocity, effort, calibrated).",
                      joint.name.c_str(), si.name.c_str());
+        return CallbackReturn::ERROR;
+      }
+    }
+  }
+
+  // <gpio> entries are actuators (checked against the chain in on_configure).
+  for (const auto &gpio : info_.gpios)
+  {
+    for (const auto &ci : gpio.command_interfaces)
+    {
+      if (ci.name != "zero_offset")
+      {
+        RCLCPP_ERROR(get_logger(), "GPIO '%s': unsupported command interface '%s' (only zero_offset).",
+                     gpio.name.c_str(), ci.name.c_str());
+        return CallbackReturn::ERROR;
+      }
+    }
+    for (const auto &si : gpio.state_interfaces)
+    {
+      if (si.name != "actuator_position" && si.name != "calibration_reading" && si.name != "calibration_rising_edge" &&
+          si.name != "calibration_falling_edge" && si.name != "zero_offset")
+      {
+        RCLCPP_ERROR(get_logger(), "GPIO '%s': unsupported state interface '%s' (use actuator_position, "
+                     "calibration_reading, calibration_rising_edge, calibration_falling_edge, zero_offset).",
+                     gpio.name.c_str(), si.name.c_str());
         return CallbackReturn::ERROR;
       }
     }
@@ -257,6 +282,7 @@ CallbackReturn Pr2EthercatSystem::on_configure(const rclcpp_lifecycle::State &)
   // Connect the declared joints to the model and cache the interface handles.
   handles_.clear();
   effort_command_index_.clear();
+  calibrated_command_index_.clear();
   std::vector<std::string> unknown;
   for (const auto &joint : info_.joints)
   {
@@ -275,14 +301,28 @@ CallbackReturn Pr2EthercatSystem::on_configure(const rclcpp_lifecycle::State &)
       else if (si.name == "effort") h.effort = handle;
       else if (si.name == "calibrated") h.calibrated = handle;
     }
-    if (!joint.command_interfaces.empty())
+    for (const auto &ci : joint.command_interfaces)
     {
-      h.effort_command = get_command_interface_handle(joint.name + "/effort");
+      if (ci.name == "effort") h.effort_command = get_command_interface_handle(joint.name + "/effort");
+      else if (ci.name == "calibrated") h.calibrated_command = get_command_interface_handle(joint.name + "/calibrated");
+    }
+    for (size_t t = 0; t < state_->transmissions_out_.size(); ++t)
+    {
+      const auto &out = state_->transmissions_out_[t];
+      if (std::find(out.begin(), out.end(), h.joint) != out.end())
+      {
+        h.transmission_joints = out;
+        break;
+      }
     }
     h.commanded = commanding_enabled_ && commanded_joints_.count(joint.name) > 0;
     if (h.effort_command)
     {
       effort_command_index_[joint.name + "/effort"] = handles_.size();
+    }
+    if (h.calibrated_command)
+    {
+      calibrated_command_index_[joint.name + "/calibrated"] = handles_.size();
     }
     handles_.push_back(h);
   }
@@ -306,7 +346,7 @@ CallbackReturn Pr2EthercatSystem::on_configure(const rclcpp_lifecycle::State &)
     RCLCPP_WARN(get_logger(), "Joints with a transmission that are not declared in <ros2_control> (not exported):%s",
                 not_exported.str().c_str());
   }
-  if (!configureCommanding())
+  if (!configureCommanding() || !configureActuatorInterfaces())
   {
     shutdownHardware();
     return CallbackReturn::ERROR;
@@ -411,6 +451,50 @@ bool Pr2EthercatSystem::configureCommanding()
       RCLCPP_ERROR(get_logger(), "commanded_joints: '%s' is not driven by any transmission.", name.c_str());
       return false;
     }
+  }
+  return true;
+}
+
+bool Pr2EthercatSystem::configureActuatorInterfaces()
+{
+  actuator_handles_.clear();
+  zero_offset_command_index_.clear();
+  std::vector<std::string> unknown;
+  for (const auto &gpio : info_.gpios)
+  {
+    ActuatorHandles a;
+    a.actuator = ec_->hw_->getActuator(gpio.name);
+    if (!a.actuator)
+    {
+      unknown.push_back(gpio.name);
+      continue;
+    }
+    for (const auto &si : gpio.state_interfaces)
+    {
+      const auto &handle = get_state_interface_handle(gpio.name + "/" + si.name);
+      if (si.name == "actuator_position") a.position = handle;
+      else if (si.name == "calibration_reading") a.calibration_reading = handle;
+      else if (si.name == "calibration_rising_edge") a.rising_edge = handle;
+      else if (si.name == "calibration_falling_edge") a.falling_edge = handle;
+      else if (si.name == "zero_offset") a.zero_offset = handle;
+    }
+    for (const auto &ci : gpio.command_interfaces)
+    {
+      if (ci.name == "zero_offset")
+      {
+        a.zero_offset_command = get_command_interface_handle(gpio.name + "/zero_offset");
+        zero_offset_command_index_[gpio.name + "/zero_offset"] = actuator_handles_.size();
+      }
+    }
+    a.commandable = commanded_actuators_.count(a.actuator) > 0;
+    actuator_handles_.push_back(a);
+  }
+  if (!unknown.empty())
+  {
+    std::ostringstream ss;
+    for (const auto &n : unknown) ss << " " << n;
+    RCLCPP_ERROR(get_logger(), "These <gpio> entries are not actuators on the EtherCAT chain:%s", ss.str().c_str());
+    return false;
   }
   return true;
 }
@@ -563,6 +647,7 @@ void Pr2EthercatSystem::shutdownHardware()
   reset_motors_service_.reset();
   halt_motors_service_.reset();
   handles_.clear();
+  actuator_handles_.clear();
   state_.reset();
   robot_.reset();
   if (ec_)
@@ -638,6 +723,15 @@ return_type Pr2EthercatSystem::read(const rclcpp::Time &, const rclcpp::Duration
       std::ignore = set_state(h.calibrated, (!h.needs_calibration || h.joint->calibrated_) ? 1.0 : 0.0, false);
     }
   }
+  for (const auto &a : actuator_handles_)
+  {
+    const auto &st = a.actuator->state_;
+    if (a.position) std::ignore = set_state(a.position, st.position_, false);
+    if (a.calibration_reading) std::ignore = set_state(a.calibration_reading, st.calibration_reading_ ? 1.0 : 0.0, false);
+    if (a.rising_edge) std::ignore = set_state(a.rising_edge, st.last_calibration_rising_edge_, false);
+    if (a.falling_edge) std::ignore = set_state(a.falling_edge, st.last_calibration_falling_edge_, false);
+    if (a.zero_offset) std::ignore = set_state(a.zero_offset, st.zero_offset_, false);
+  }
 
   // Only the actuators of commanded transmissions may ever be enabled.
   for (const auto &kv : ec_->hw_->actuators_)
@@ -660,12 +754,32 @@ return_type Pr2EthercatSystem::prepare_command_mode_switch(const std::vector<std
 {
   for (const auto &name : start_interfaces)
   {
-    const auto it = effort_command_index_.find(name);
-    if (it == effort_command_index_.end())
+    auto it = effort_command_index_.find(name);
+    bool commanded = false;
+    if (it != effort_command_index_.end())
+    {
+      commanded = handles_[it->second].commanded;
+    }
+    else if ((it = calibrated_command_index_.find(name)) != calibrated_command_index_.end())
+    {
+      commanded = handles_[it->second].commanded;
+    }
+    else if ((it = zero_offset_command_index_.find(name)) != zero_offset_command_index_.end())
+    {
+      if (!actuator_handles_[it->second].commandable)
+      {
+        RCLCPP_ERROR(get_logger(), "Refusing to give %s to a controller: %s.", name.c_str(),
+                     commanding_enabled_ ? "no joint of its transmission is in commanded_joints"
+                                         : "commanding is not enabled");
+        return return_type::ERROR;
+      }
+      continue;
+    }
+    else
     {
       continue;  // not ours
     }
-    if (!handles_[it->second].commanded)
+    if (!commanded)
     {
       RCLCPP_ERROR(get_logger(), "Refusing to give %s to a controller: %s.", name.c_str(),
                    commanding_enabled_ ? "the joint is not in commanded_joints" : "commanding is not enabled");
@@ -678,22 +792,23 @@ return_type Pr2EthercatSystem::prepare_command_mode_switch(const std::vector<std
 return_type Pr2EthercatSystem::perform_command_mode_switch(const std::vector<std::string> &start_interfaces,
                                                            const std::vector<std::string> &stop_interfaces)
 {
-  for (const auto &name : stop_interfaces)
-  {
-    const auto it = effort_command_index_.find(name);
+  auto mark = [this](const std::string &name, bool start) {
+    auto it = effort_command_index_.find(name);
     if (it != effort_command_index_.end())
     {
-      handles_[it->second].claimed = false;
+      handles_[it->second].claimed = start && handles_[it->second].commanded;
     }
-  }
-  for (const auto &name : start_interfaces)
-  {
-    const auto it = effort_command_index_.find(name);
-    if (it != effort_command_index_.end())
+    if ((it = calibrated_command_index_.find(name)) != calibrated_command_index_.end())
     {
-      handles_[it->second].claimed = handles_[it->second].commanded;
+      handles_[it->second].calibrated_claimed = start && handles_[it->second].commanded;
     }
-  }
+    if ((it = zero_offset_command_index_.find(name)) != zero_offset_command_index_.end())
+    {
+      actuator_handles_[it->second].claimed = start && actuator_handles_[it->second].commandable;
+    }
+  };
+  for (const auto &name : stop_interfaces) mark(name, false);
+  for (const auto &name : start_interfaces) mark(name, true);
   return return_type::OK;
 }
 
@@ -731,6 +846,26 @@ bool Pr2EthercatSystem::loopTooSlow()
   return loop_too_slow_;
 }
 
+void Pr2EthercatSystem::applyCalibrationCommands()
+{
+  for (const auto &a : actuator_handles_)
+  {
+    double v = 0.0;
+    if (a.claimed && a.zero_offset_command && get_command(a.zero_offset_command, v, false) && std::isfinite(v))
+    {
+      a.actuator->state_.zero_offset_ = v;
+    }
+  }
+  for (const auto &h : handles_)
+  {
+    double v = 0.0;
+    if (h.calibrated_claimed && h.calibrated_command && get_command(h.calibrated_command, v, false) && std::isfinite(v))
+    {
+      for (auto *js : h.transmission_joints) js->calibrated_ = v >= 0.5;
+    }
+  }
+}
+
 return_type Pr2EthercatSystem::write(const rclcpp::Time &, const rclcpp::Duration &)
 {
   if (!ec_)
@@ -739,12 +874,17 @@ return_type Pr2EthercatSystem::write(const rclcpp::Time &, const rclcpp::Duratio
   }
   if (commanding_enabled_ && state_)
   {
+    // ROS 1's calibration controllers set zero offsets and calibrated flags in their update,
+    // before the controller manager enforced the limits (which depend on calibrated_).
+    applyCalibrationCommands();
     // ROS 1 pr2_controller_manager::update: zero all efforts, apply the controllers' commands,
     // enforce the joint limits, propagate through the transmissions (which enables the actuators).
     state_->zeroCommands();
     for (const auto &h : handles_)
     {
-      if (!h.commanded || !h.claimed || !h.effort_command || (h.needs_calibration && !h.joint->calibrated_))
+      // Uncalibrated joints get no effort, unless a calibration controller owns them.
+      if (!h.commanded || !h.claimed || !h.effort_command ||
+          (h.needs_calibration && !h.joint->calibrated_ && !h.calibrated_claimed))
       {
         continue;
       }

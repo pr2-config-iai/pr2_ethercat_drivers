@@ -87,7 +87,9 @@ joint_state_broadcaster:
              r_forearm_roll_joint, r_wrist_flex_joint, r_wrist_roll_joint, r_gripper_joint,
              r_gripper_motor_screw_joint, r_gripper_motor_slider_joint, r_gripper_l_finger_joint,
              r_gripper_r_finger_joint, r_gripper_l_finger_tip_joint, r_gripper_r_finger_tip_joint]
-    interfaces: [position, velocity, effort]
+    # calibrated: on /dynamic_joint_states only (/joint_states has position, velocity and effort),
+    # for calibrate_pr2.py's "already calibrated" (D47).
+    interfaces: [position, velocity, effort, calibrated]
 
 r_wrist_roll_effort_controller:
   ros__parameters:

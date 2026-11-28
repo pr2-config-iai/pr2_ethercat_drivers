@@ -4,6 +4,17 @@ Changelog for package pr2_ros2_control
 
 2.0.0 (unreleased)
 ------------------
+* For the calibration controllers (pr2_calibration_controllers, D47): every actuated joint has a
+  ``calibrated`` command interface (sets ``JointState::calibrated_`` for all joints of its
+  transmission; while it is claimed, the joint gets effort even uncalibrated, as ROS 1's
+  calibration controllers did), and each of the 24 actuators ROS 1 calibrates is a ``<gpio>`` with
+  the state interfaces ``actuator_position``, ``calibration_reading``,
+  ``calibration_rising_edge``, ``calibration_falling_edge`` and ``zero_offset`` and the command
+  interface ``zero_offset`` (written to the motor board like ROS 1's offsets). Both commands are
+  only for joints and actuators in ``commanded_joints``.
+* ``config/calibration_controllers.yaml``: ROS 1's calibration and joint position controllers
+  for calibrate_pr2.py, with the anchors expanded. ``joint_state_broadcaster`` also publishes the
+  ``calibrated`` interfaces (on ``/dynamic_joint_states``).
 * New controller ``pr2_ros2_control/JointVelocityController`` (library ``pr2_ros2_controllers``)
   in place of ``pid_controller`` for the arm, torso, head and wrist velocity controllers (D40):
   ``pid_controller``'s parameters (``gains.<joint>`` through ``control_toolbox::PidROS``) and

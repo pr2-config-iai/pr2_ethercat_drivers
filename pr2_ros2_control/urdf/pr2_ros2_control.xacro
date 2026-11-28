@@ -10,6 +10,11 @@
   Every joint has position/velocity/effort state interfaces; the actuated ones (all but the passive
   joints below, which have no <safety_controller> in the URDF) also an effort command interface.
   Commands are only used with commanding_enabled, for the joints in commanded_joints (decision D20).
+
+  For the calibration controllers (D47): the actuated joints also have a "calibrated" command
+  interface (sets ROS 1's JointState::calibrated_ for the joint's transmission), and every actuator
+  of a transmission that ROS 1 calibrates (a URDF <calibration> edge, or a gripper) is a <gpio>
+  with ROS 1's actuator calibration state and a zero_offset command.
 -->
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro">
 
@@ -41,6 +46,7 @@
       <joint name="${joints[0]}">
         <xacro:unless value="${joints[0] in pr2_ros2_control_passive_joints}">
           <command_interface name="effort"/>
+          <command_interface name="calibrated"/>
         </xacro:unless>
         <state_interface name="position"/>
         <state_interface name="velocity"/>
@@ -49,6 +55,32 @@
         <state_interface name="calibrated"/>
       </joint>
       <xacro:pr2_ros2_control_state_joints joints="${joints[1:]}"/>
+    </xacro:if>
+  </xacro:macro>
+
+  <!-- The actuators of the transmissions ROS 1 calibrates (24 on the IAI PR2). -->
+  <xacro:property name="pr2_ros2_control_calibrated_actuators" value="${[
+    'fl_caster_rotation_motor', 'fr_caster_rotation_motor', 'bl_caster_rotation_motor', 'br_caster_rotation_motor',
+    'torso_lift_motor', 'head_pan_motor', 'head_tilt_motor', 'laser_tilt_mount_motor',
+    'r_shoulder_pan_motor', 'r_shoulder_lift_motor', 'r_upper_arm_roll_motor', 'r_elbow_flex_motor',
+    'r_forearm_roll_motor', 'r_wrist_l_motor', 'r_wrist_r_motor', 'r_gripper_motor',
+    'l_shoulder_pan_motor', 'l_shoulder_lift_motor', 'l_upper_arm_roll_motor', 'l_elbow_flex_motor',
+    'l_forearm_roll_motor', 'l_wrist_l_motor', 'l_wrist_r_motor', 'l_gripper_motor']}"/>
+
+  <xacro:macro name="pr2_ros2_control_actuator_gpios" params="actuators">
+    <xacro:if value="${actuators}">
+      <gpio name="${actuators[0]}">
+        <!-- ROS 1 Actuator::state_.zero_offset_; a finite value is applied while claimed -->
+        <command_interface name="zero_offset"/>
+        <!-- ROS 1 state_.position_ (zero offset applied), calibration_reading_ (0/1),
+             last_calibration_rising_edge_ / last_calibration_falling_edge_ (raw), zero_offset_ -->
+        <state_interface name="actuator_position"/>
+        <state_interface name="calibration_reading"/>
+        <state_interface name="calibration_rising_edge"/>
+        <state_interface name="calibration_falling_edge"/>
+        <state_interface name="zero_offset"/>
+      </gpio>
+      <xacro:pr2_ros2_control_actuator_gpios actuators="${actuators[1:]}"/>
     </xacro:if>
   </xacro:macro>
 
@@ -67,6 +99,7 @@
         <param name="velocity_window">${velocity_window}</param>
       </hardware>
       <xacro:pr2_ros2_control_state_joints joints="${pr2_ros2_control_joints}"/>
+      <xacro:pr2_ros2_control_actuator_gpios actuators="${pr2_ros2_control_calibrated_actuators}"/>
     </ros2_control>
   </xacro:macro>
 
