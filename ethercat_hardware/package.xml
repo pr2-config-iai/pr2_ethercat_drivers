@@ -27,6 +27,7 @@
   <depend>rclcpp</depend>
   <depend>realtime_tools</depend>
   <depend>pluginlib</depend>
+  <depend>ament_index_cpp</depend>
   <depend>boost</depend>
   <depend>tinyxml</depend>
 

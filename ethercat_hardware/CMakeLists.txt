@@ -19,6 +19,7 @@ find_package(eml REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(realtime_tools REQUIRED)
 find_package(pluginlib REQUIRED)
+find_package(ament_index_cpp REQUIRED)
 find_package(Boost REQUIRED COMPONENTS regex system thread filesystem)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(TINYXML REQUIRED IMPORTED_TARGET tinyxml)
@@ -88,7 +89,14 @@ target_link_options(${PROJECT_NAME}_devices PRIVATE -Wl,--no-undefined)
 
 pluginlib_export_plugin_description_file(${PROJECT_NAME} ethercat_device_plugin.xml)
 
-# TODO(ros2 port): motorconf (writes motor configuration to board EEPROMs) is not ported yet.
+# Read-only part of motorconf: saves the motor configuration in the boards' EEPROMs and compares it
+# with actuators.conf. Reading needs a raw socket, so run --dump through pr2-rt, like read_only_check.
+# TODO(ros2 port): the part of motorconf that writes to the EEPROMs is not ported (D60).
+add_library(motorconf_data STATIC src/tools/motorconf_data.cpp)
+target_link_libraries(motorconf_data PUBLIC ${PROJECT_NAME}_devices PRIVATE PkgConfig::TINYXML)
+add_executable(motorconf_read src/tools/motorconf_read.cpp)
+target_link_libraries(motorconf_read motorconf_data ament_index_cpp::ament_index_cpp)
+install(TARGETS motorconf_read DESTINATION lib/${PROJECT_NAME})
 
 # Read-only bring-up check: initializes the chain and reads encoders with motors halted.
 add_executable(read_only_check src/tools/read_only_check.cpp)
@@ -108,6 +116,13 @@ if(BUILD_TESTING)
   target_link_libraries(wg0x_test ${PROJECT_NAME}_devices)
   ament_add_gtest(motor_heating_model_test test/motor_heating_model_test.cpp)
   target_link_libraries(motor_heating_model_test ${PROJECT_NAME}_devices)
+  ament_add_gtest(motorconf_data_test test/motorconf_data_test.cpp)
+  target_link_libraries(motorconf_data_test motorconf_data)
+  target_compile_definitions(motorconf_data_test PRIVATE
+    ACTUATORS_CONF="${CMAKE_CURRENT_SOURCE_DIR}/actuators.conf")
+  add_test(NAME motorconf_read_no_write COMMAND ${CMAKE_COMMAND}
+    -DNM=${CMAKE_NM} -DBIN=$<TARGET_FILE:motorconf_read>
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/test/check_no_write.cmake)
 endif()
 
 ament_export_targets(export_${PROJECT_NAME} HAS_LIBRARY_TARGET)

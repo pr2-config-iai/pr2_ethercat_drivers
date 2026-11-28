@@ -51,7 +51,10 @@ Changelog for package ethercat_hardware
 * Fixes found while porting: ``num_ethercat_devices_`` was shadowed by a local in ``init()``;
   device destructors dereferenced a null slave handler when ``construct()`` never ran;
   tinyxml was never linked (only worked through catkin's transitive libraries).
-* Not ported yet: ``motorconf``.
+* New ``motorconf_read`` tool, the read-only part of ``motorconf``: ``--dump`` saves the EEPROM
+  pages with the motor configuration of all boards, ``--compare`` compares a dump with
+  ``actuators.conf``. Run ``--dump`` through ``pr2-rt``, with the driver stopped.
+* Not ported yet: the part of ``motorconf`` that writes to the EEPROMs.
 
 1.9.0 (2021-03-03)
 ------------------
