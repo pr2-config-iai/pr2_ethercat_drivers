@@ -100,6 +100,17 @@
       </hardware>
       <xacro:pr2_ros2_control_state_joints joints="${pr2_ros2_control_joints}"/>
       <xacro:pr2_ros2_control_actuator_gpios actuators="${pr2_ros2_control_calibrated_actuators}"/>
+      <!-- The left wrist force/torque sensor (D50), read by the ft_cleaner controller. Its values
+           come from ethercat_hardware with config/ft.yaml (D48), NaN without. -->
+      <sensor name="l_wrist_ft">
+        <param name="ft_sensor">l_gripper_motor</param>
+        <state_interface name="force.x"/>
+        <state_interface name="force.y"/>
+        <state_interface name="force.z"/>
+        <state_interface name="torque.x"/>
+        <state_interface name="torque.y"/>
+        <state_interface name="torque.z"/>
+      </sensor>
     </ros2_control>
   </xacro:macro>
 

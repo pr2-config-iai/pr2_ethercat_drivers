@@ -65,6 +65,13 @@ controller_manager:
     l_gripper_controller:
       type: pr2_mechanism_controllers/Pr2GripperController
 
+    # Started by pr2_ros2_bringup's pr2.launch.py. The left wrist F/T sensor with offset and gripper
+    # weight removed (D50, ROS 1's wrist_ft_sensor_cleaner): /l_wrist_ft/wrench (the external
+    # wrench), /l_wrist_ft/wrench_unbiased (offset removed only), services /l_wrist_ft/tare,
+    # calibration_start and calibration_stop.
+    l_wrist_ft:
+      type: pr2_ros2_control/FtCleaner
+
 joint_state_broadcaster:
   ros__parameters:
     update_rate: 100  # ROS 1 published /joint_states at 100 Hz
@@ -284,3 +291,16 @@ l_gripper_controller:
   ros__parameters:
     joint: l_gripper_joint
     pid: {p: 10000.0, d: 1000.0}
+l_wrist_ft:
+  ros__parameters:
+    sensor_name: l_wrist_ft            # the <sensor> of pr2_ros2_control.xacro
+    root_link: base_link
+    sensor_frame: l_force_torque_link
+    gravity_vector: [0.0, 0.0, 9.8]    # the reaction to gravity in root_link, as ROS 1
+    # params_file (offset, mass, centre of mass; read at start, written by a tare or recalibration):
+    # pr2.launch.py passes config/l_wrist_ft_params.yaml of the source checkout.
+    time_till_record: 1.0              # s still before a recalibration measurement (ROS 1)
+    not_moving_threshold: 0.2          # rad/s, norm of the chain's joint velocities (ROS 1: all joints)
+    measurement_samples: 500           # averaged per recalibration measurement (ROS 1: 1)
+    offset_samples: 100                # averaged for a tare (ROS 1: 1)
+    max_condition: 100.0               # of the regression; above, the estimate is not determined

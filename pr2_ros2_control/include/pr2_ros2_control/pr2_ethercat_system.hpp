@@ -74,6 +74,7 @@ class EthercatHardware;
 namespace pr2_hardware_interface
 {
 class Actuator;
+class ForceTorque;
 }  // namespace pr2_hardware_interface
 
 namespace pr2_mechanism_model
@@ -135,9 +136,20 @@ private:
     bool claimed = false;      // zero_offset command claimed by a controller
   };
 
+  // One per <sensor> (D50): a force/torque sensor of ethercat_hardware (param ft_sensor, the
+  // actuator name, e.g. l_gripper_motor), newest sample as force.x .. torque.z.
+  struct FtSensorHandles
+  {
+    std::string name;
+    std::string device;
+    pr2_hardware_interface::ForceTorque *ft = nullptr;
+    hardware_interface::StateInterface::SharedPtr axes[6];
+  };
+
   bool fetchRobotDescription(std::string &urdf) const;
   bool configureCommanding();
   bool configureActuatorInterfaces();
+  void configureFtSensors();
   void applyCalibrationCommands();
   bool loopTooSlow();
   void shutdownHardware();
@@ -164,6 +176,7 @@ private:
   std::map<std::string, size_t> calibrated_command_index_;  // "<joint>/calibrated" -> handles_ index
   std::vector<ActuatorHandles> actuator_handles_;  // in the order of info_.gpios
   std::map<std::string, size_t> zero_offset_command_index_;  // "<actuator>/zero_offset" -> actuator_handles_ index
+  std::vector<FtSensorHandles> ft_sensors_;  // in the order of info_.sensors
   bool ethercat_initialized_once_ = false;
   // Non-realtime thread that calls EthercatHardware::collectDiagnostics() once a second while
   // active, like ROS 1 pr2_ethercat's diagnosticLoop (motor board mailbox diagnostics, device count).

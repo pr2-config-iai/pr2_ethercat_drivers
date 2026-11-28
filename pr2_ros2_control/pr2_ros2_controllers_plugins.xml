@@ -3,4 +3,8 @@
          base_class_type="controller_interface::ControllerInterface">
     <description>Velocity PI(D) for a group of joints on their effort interfaces (pid_controller's parameters and topics), starting at zero velocity with cleared integrals and with a command timeout to zero velocity (D40).</description>
   </class>
+  <class name="pr2_ros2_control/FtCleaner" type="pr2_ros2_control::FtCleaner"
+         base_class_type="controller_interface::ControllerInterface">
+    <description>Wrist F/T sensor: offset and gripper weight removed in the realtime loop, gravity from the joint positions; tare and recalibration services (D50, from ROS 1's wrist_ft_sensor_cleaner).</description>
+  </class>
 </library>

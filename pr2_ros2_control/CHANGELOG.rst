@@ -4,6 +4,15 @@ Changelog for package pr2_ros2_control
 
 2.0.0 (unreleased)
 ------------------
+* New controller ``pr2_ros2_control/FtCleaner`` (D50), ROS 1's ``wrist_ft_sensor_cleaner`` in
+  C++ in the realtime loop, spawned as ``l_wrist_ft``: ``~/wrench`` (ROS 1's ``_zeroed``) and
+  ``~/wrench_unbiased`` (``_clean``), services ``~/tare``, ``~/calibration_start`` and ``_stop``, gravity from the chain's
+  joint positions (KDL), averaged measurements and
+  an identifiability check, ROS 1's parameter file (``config/l_wrist_ft_params.yaml``). Library
+  ``pr2_ft_cleaner_core``; tests ``test_ft_cleaner`` and ``test_ft_cleaner_controller``.
+* ``Pr2EthercatSystem``: ``<sensor>`` entries with ``<param name="ft_sensor">`` export the
+  force/torque sensor's newest sample as ``force.x`` .. ``torque.z``; ``pr2_ros2_control.xacro``
+  declares ``l_wrist_ft`` (``l_gripper_motor``).
 * ``config/ft.yaml``: the left wrist F/T sensor's parameters for the ``pr2_ethercat`` hardware node
   (``l_gripper_motor.enable_ft_sensor``, ``.enable_pressure_sensor``, ``.ft_params.*``), generated
   from ROS 1's ``/etc/ros/noetic/ft.launch`` by the new ``tools/convert_ft_config.py`` and passed

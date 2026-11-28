@@ -20,6 +20,11 @@
 #include "pr2_mechanism_model/robot.h"
 #include "pr2_mechanism_model/transmission.h"
 
+namespace
+{
+const std::string FT_AXES[6] = {"force.x", "force.y", "force.z", "torque.x", "torque.y", "torque.z"};
+}
+
 namespace pr2_ros2_control
 {
 
@@ -132,6 +137,26 @@ CallbackReturn Pr2EthercatSystem::on_init(const hardware_interface::HardwareComp
         RCLCPP_ERROR(get_logger(), "GPIO '%s': unsupported state interface '%s' (use actuator_position, "
                      "calibration_reading, calibration_rising_edge, calibration_falling_edge, zero_offset).",
                      gpio.name.c_str(), si.name.c_str());
+        return CallbackReturn::ERROR;
+      }
+    }
+  }
+
+  // <sensor> entries are force/torque sensors of ethercat_hardware (D50).
+  for (const auto &sensor : info_.sensors)
+  {
+    if (!sensor.parameters.count("ft_sensor"))
+    {
+      RCLCPP_ERROR(get_logger(), "Sensor '%s': needs <param name=\"ft_sensor\"> (e.g. l_gripper_motor).",
+                   sensor.name.c_str());
+      return CallbackReturn::ERROR;
+    }
+    for (const auto &si : sensor.state_interfaces)
+    {
+      if (std::find(std::begin(FT_AXES), std::end(FT_AXES), si.name) == std::end(FT_AXES))
+      {
+        RCLCPP_ERROR(get_logger(), "Sensor '%s': unsupported state interface '%s' (force.x .. torque.z).",
+                     sensor.name.c_str(), si.name.c_str());
         return CallbackReturn::ERROR;
       }
     }
@@ -346,6 +371,7 @@ CallbackReturn Pr2EthercatSystem::on_configure(const rclcpp_lifecycle::State &)
     RCLCPP_WARN(get_logger(), "Joints with a transmission that are not declared in <ros2_control> (not exported):%s",
                 not_exported.str().c_str());
   }
+  configureFtSensors();
   if (!configureCommanding() || !configureActuatorInterfaces())
   {
     shutdownHardware();
@@ -453,6 +479,34 @@ bool Pr2EthercatSystem::configureCommanding()
     }
   }
   return true;
+}
+
+void Pr2EthercatSystem::configureFtSensors()
+{
+  ft_sensors_.clear();
+  for (const auto &sensor : info_.sensors)
+  {
+    FtSensorHandles h;
+    h.name = sensor.name;
+    h.device = sensor.parameters.at("ft_sensor");
+    h.ft = ec_->hw_->getForceTorque(h.device);
+    for (const auto &si : sensor.state_interfaces)
+    {
+      const auto it = std::find(std::begin(FT_AXES), std::end(FT_AXES), si.name);
+      h.axes[it - std::begin(FT_AXES)] = get_state_interface_handle(sensor.name + "/" + si.name);
+    }
+    if (!h.ft)
+    {
+      // E.g. without config/ft.yaml: ethercat_hardware only registers the sensor with ft_params.
+      RCLCPP_WARN(get_logger(), "Sensor '%s': no force/torque sensor '%s' on the EtherCAT chain (enable_ft_sensor "
+                  "and ft_params, config/ft.yaml); its state interfaces stay NaN.", h.name.c_str(), h.device.c_str());
+    }
+    else
+    {
+      RCLCPP_INFO(get_logger(), "Sensor '%s': force/torque sensor %s.", h.name.c_str(), h.device.c_str());
+    }
+    ft_sensors_.push_back(h);
+  }
 }
 
 bool Pr2EthercatSystem::configureActuatorInterfaces()
@@ -731,6 +785,21 @@ return_type Pr2EthercatSystem::read(const rclcpp::Time &, const rclcpp::Duration
     if (a.rising_edge) std::ignore = set_state(a.rising_edge, st.last_calibration_rising_edge_, false);
     if (a.falling_edge) std::ignore = set_state(a.falling_edge, st.last_calibration_falling_edge_, false);
     if (a.zero_offset) std::ignore = set_state(a.zero_offset, st.zero_offset_, false);
+  }
+
+  // Force/torque sensors: the newest of this cycle's samples, as ROS 1's /ft topic (D50).
+  for (const auto &f : ft_sensors_)
+  {
+    if (!f.ft || f.ft->state_.samples_.empty())
+    {
+      continue;
+    }
+    const auto &w = f.ft->state_.samples_.back();
+    const double values[6] = {w.force.x, w.force.y, w.force.z, w.torque.x, w.torque.y, w.torque.z};
+    for (int i = 0; i < 6; ++i)
+    {
+      if (f.axes[i]) std::ignore = set_state(f.axes[i], values[i], false);
+    }
   }
 
   // Only the actuators of commanded transmissions may ever be enabled.

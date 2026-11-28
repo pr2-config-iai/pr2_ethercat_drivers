@@ -27,6 +27,12 @@ find_package(pr2_mechanism_model REQUIRED)
 find_package(control_msgs REQUIRED)
 find_package(control_toolbox REQUIRED)
 find_package(controller_interface REQUIRED)
+find_package(geometry_msgs REQUIRED)
+find_package(kdl_parser REQUIRED)
+find_package(orocos_kdl_vendor REQUIRED)
+find_package(orocos_kdl REQUIRED)
+find_package(yaml-cpp REQUIRED)
+find_package(Eigen3 REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(TINYXML REQUIRED IMPORTED_TARGET tinyxml)
 
@@ -56,7 +62,14 @@ target_link_options(${PROJECT_NAME} PRIVATE -Wl,--no-undefined)
 pluginlib_export_plugin_description_file(hardware_interface pr2_ros2_control_plugins.xml)
 
 # Controllers: the velocity controller of the arms, torso and head (D40).
-add_library(pr2_ros2_controllers SHARED src/joint_velocity_controller.cpp)
+# The F/T cleaner's math (D50), also linked by its test.
+add_library(pr2_ft_cleaner_core SHARED src/ft_cleaner_core.cpp)
+target_include_directories(pr2_ft_cleaner_core PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include/${PROJECT_NAME}>)
+target_link_libraries(pr2_ft_cleaner_core PUBLIC Eigen3::Eigen kdl_parser::kdl_parser orocos-kdl yaml-cpp)
+
+add_library(pr2_ros2_controllers SHARED src/joint_velocity_controller.cpp src/ft_cleaner.cpp)
 target_include_directories(pr2_ros2_controllers PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include/${PROJECT_NAME}>)
@@ -68,7 +81,10 @@ target_link_libraries(pr2_ros2_controllers PUBLIC
   pluginlib::pluginlib
   rclcpp::rclcpp
   rclcpp_lifecycle::rclcpp_lifecycle
-  realtime_tools::realtime_tools)
+  realtime_tools::realtime_tools
+  ${geometry_msgs_TARGETS}
+  ${std_srvs_TARGETS}
+  pr2_ft_cleaner_core)
 target_link_options(pr2_ros2_controllers PRIVATE -Wl,--no-undefined)
 pluginlib_export_plugin_description_file(controller_interface pr2_ros2_controllers_plugins.xml)
 
@@ -85,7 +101,7 @@ target_link_libraries(pr2_control_node
   pr2_motor_release_gate
   rclcpp::rclcpp)
 
-install(TARGETS ${PROJECT_NAME} pr2_motor_release_gate pr2_ros2_controllers EXPORT export_${PROJECT_NAME}
+install(TARGETS ${PROJECT_NAME} pr2_motor_release_gate pr2_ft_cleaner_core pr2_ros2_controllers EXPORT export_${PROJECT_NAME}
   ARCHIVE DESTINATION lib LIBRARY DESTINATION lib RUNTIME DESTINATION bin)
 install(TARGETS pr2_control_node DESTINATION lib/${PROJECT_NAME})
 install(PROGRAMS tools/velocity_step_test.py tools/velocity_sine_analysis.py tools/convert_ft_config.py
@@ -115,6 +131,14 @@ if(BUILD_TESTING)
   target_link_libraries(test_joint_velocity_controller pr2_ros2_controllers ${lifecycle_msgs_TARGETS})
   target_compile_definitions(test_joint_velocity_controller PRIVATE
     CONTROLLERS_YAML="${CMAKE_CURRENT_SOURCE_DIR}/config/controllers.yaml")
+  ament_add_gtest(test_ft_cleaner test/test_ft_cleaner.cpp)
+  add_dependencies(test_ft_cleaner pr2_test_urdf)
+  target_compile_definitions(test_ft_cleaner PRIVATE TEST_URDF="${TEST_URDF}")
+  target_link_libraries(test_ft_cleaner pr2_ft_cleaner_core)
+  ament_add_gtest(test_ft_cleaner_controller test/test_ft_cleaner_controller.cpp)
+  add_dependencies(test_ft_cleaner_controller pr2_test_urdf)
+  target_compile_definitions(test_ft_cleaner_controller PRIVATE TEST_URDF="${TEST_URDF}")
+  target_link_libraries(test_ft_cleaner_controller pr2_ros2_controllers ${lifecycle_msgs_TARGETS})
   ament_add_gtest(test_ft_config test/test_ft_config.cpp)
   # The WG06 code is in the device plugin library; a test may link it (no plugin loading here).
   target_link_libraries(test_ft_config ethercat_hardware::ethercat_hardware_devices rclcpp::rclcpp)
@@ -123,5 +147,6 @@ endif()
 
 ament_export_targets(export_${PROJECT_NAME} HAS_LIBRARY_TARGET)
 ament_export_dependencies(hardware_interface pluginlib rclcpp rclcpp_lifecycle std_msgs ethercat_hardware pr2_mechanism_model
+  geometry_msgs kdl_parser orocos_kdl_vendor yaml-cpp eigen3_cmake_module
   control_msgs control_toolbox controller_interface realtime_tools)
 ament_package()
