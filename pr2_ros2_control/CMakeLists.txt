@@ -88,7 +88,8 @@ target_link_libraries(pr2_control_node
 install(TARGETS ${PROJECT_NAME} pr2_motor_release_gate pr2_ros2_controllers EXPORT export_${PROJECT_NAME}
   ARCHIVE DESTINATION lib LIBRARY DESTINATION lib RUNTIME DESTINATION bin)
 install(TARGETS pr2_control_node DESTINATION lib/${PROJECT_NAME})
-install(PROGRAMS tools/velocity_step_test.py tools/velocity_sine_analysis.py DESTINATION lib/${PROJECT_NAME})
+install(PROGRAMS tools/velocity_step_test.py tools/velocity_sine_analysis.py tools/convert_ft_config.py
+        DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY include/ DESTINATION include/${PROJECT_NAME})
 install(DIRECTORY config launch urdf DESTINATION share/${PROJECT_NAME})
 install(DIRECTORY tools DESTINATION share/${PROJECT_NAME} USE_SOURCE_PERMISSIONS)
@@ -114,6 +115,10 @@ if(BUILD_TESTING)
   target_link_libraries(test_joint_velocity_controller pr2_ros2_controllers ${lifecycle_msgs_TARGETS})
   target_compile_definitions(test_joint_velocity_controller PRIVATE
     CONTROLLERS_YAML="${CMAKE_CURRENT_SOURCE_DIR}/config/controllers.yaml")
+  ament_add_gtest(test_ft_config test/test_ft_config.cpp)
+  # The WG06 code is in the device plugin library; a test may link it (no plugin loading here).
+  target_link_libraries(test_ft_config ethercat_hardware::ethercat_hardware_devices rclcpp::rclcpp)
+  target_compile_definitions(test_ft_config PRIVATE FT_YAML="${CMAKE_CURRENT_SOURCE_DIR}/config/ft.yaml")
 endif()
 
 ament_export_targets(export_${PROJECT_NAME} HAS_LIBRARY_TARGET)

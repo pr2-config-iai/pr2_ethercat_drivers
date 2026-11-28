@@ -4,6 +4,10 @@ Changelog for package pr2_ros2_control
 
 2.0.0 (unreleased)
 ------------------
+* ``config/ft.yaml``: the left wrist F/T sensor's parameters for the ``pr2_ethercat`` hardware node
+  (``l_gripper_motor.enable_ft_sensor``, ``.enable_pressure_sensor``, ``.ft_params.*``), generated
+  from ROS 1's ``/etc/ros/noetic/ft.launch`` by the new ``tools/convert_ft_config.py`` and passed
+  to ``pr2_control_node`` by ``pr2_control.launch.py`` (D48). Test ``test_ft_config``.
 * For the calibration controllers (pr2_calibration_controllers, D47): every actuated joint has a
   ``calibrated`` command interface (sets ``JointState::calibrated_`` for all joints of its
   transmission; while it is claimed, the joint gets effort even uncalibrated, as ROS 1's
