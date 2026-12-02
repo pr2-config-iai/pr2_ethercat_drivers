@@ -6,6 +6,7 @@
 #include <limits>
 #include <sstream>
 
+#include <Eigen/LU>
 #include <Eigen/SVD>
 #include <kdl/chain.hpp>
 #include <kdl/chainfksolverpos_recursive.hpp>
@@ -29,19 +30,27 @@ Wrench loadWrench(const FtLoad &load, const Eigen::Vector3d &a)
 }
 }  // namespace
 
+Wrench correctedWrench(const Wrench &raw, const FtLoad &load)
+{
+  Wrench w;
+  w.head<3>() = load.force_correction * raw.head<3>();
+  w.tail<3>() = raw.tail<3>();
+  return w;
+}
+
 Wrench cleanWrench(const Wrench &raw, const FtLoad &load)
 {
-  return raw - load.offset;
+  return correctedWrench(raw, load) - load.offset;
 }
 
 Wrench zeroedWrench(const Wrench &raw, const FtLoad &load, const Eigen::Vector3d &a)
 {
-  return raw - load.offset - loadWrench(load, a);
+  return correctedWrench(raw, load) - load.offset - loadWrench(load, a);
 }
 
 Wrench tareOffset(const Wrench &raw, const FtLoad &load, const Eigen::Vector3d &a)
 {
-  return raw - loadWrench(load, a);
+  return correctedWrench(raw, load) - loadWrench(load, a);
 }
 
 void FtLoadEstimator::add(const Eigen::Vector3d &a, const Wrench &ft)
@@ -59,18 +68,27 @@ FtLoadEstimator::Result FtLoadEstimator::solve() const
     r.condition = std::numeric_limits<double>::infinity();
     return r;
   }
-  Eigen::MatrixXd A = Eigen::MatrixXd::Zero(6 * n, 10);
+  const int k = unknowns();
+  // Columns: [force offset (3), torque offset (3), m c (3), then m (1) or A row-major (9)].
+  Eigen::MatrixXd A = Eigen::MatrixXd::Zero(6 * n, k);
   Eigen::VectorXd y(6 * n);
   for (Eigen::Index i = 0; i < n; ++i)
   {
     const Eigen::Vector3d &g = a_[i];
-    auto block = A.block<6, 10>(6 * i, 0);
+    auto block = A.block(6 * i, 0, 6, k);
     block.block<6, 6>(0, 0).setIdentity();
-    block.block<3, 1>(0, 6) = g;
     // (m c) x g = -[g]x (m c)
-    block.block<3, 3>(3, 7) << 0.0, g.z(), -g.y(),
+    block.block<3, 3>(3, 6) << 0.0, g.z(), -g.y(),
                                -g.z(), 0.0, g.x(),
                                g.y(), -g.x(), 0.0;
+    if (fit_force_correction_)
+    {
+      for (int row = 0; row < 3; ++row) block.block<1, 3>(row, 9 + 3 * row) = g.transpose();
+    }
+    else
+    {
+      block.block<3, 1>(0, 9) = g;
+    }
     y.segment<6>(6 * i) = ft_[i];
   }
   Eigen::JacobiSVD<Eigen::MatrixXd> svd(A, Eigen::ComputeThinU | Eigen::ComputeThinV);
@@ -81,8 +99,8 @@ FtLoadEstimator::Result FtLoadEstimator::solve() const
   {
     if (s(i) > tolerance) ++r.rank;
   }
-  r.condition = (r.rank < 10) ? std::numeric_limits<double>::infinity() : s(0) / s(9);
-  r.determined = r.rank == 10 && r.condition <= max_condition_;
+  r.condition = (r.rank < k) ? std::numeric_limits<double>::infinity() : s(0) / s(k - 1);
+  r.determined = r.rank == k && r.condition <= max_condition_;
   if (!r.determined)
   {
     return r;
@@ -98,8 +116,27 @@ FtLoadEstimator::Result FtLoadEstimator::solve() const
   r.rms_force = std::sqrt(sf / (3.0 * n));
   r.rms_torque = std::sqrt(st / (3.0 * n));
   r.load.offset = x.head<6>();
-  r.load.mass = x(6);
-  r.load.center_of_mass = (std::abs(x(6)) > 1e-9) ? Eigen::Vector3d(x.segment<3>(7) / x(6)) : Eigen::Vector3d::Zero();
+  if (fit_force_correction_)
+  {
+    Eigen::Matrix3d response;
+    for (int row = 0; row < 3; ++row) response.row(row) = x.segment<3>(9 + 3 * row).transpose();
+    const double mass = response.trace() / 3.0;
+    Eigen::FullPivLU<Eigen::Matrix3d> lu(response);
+    if (!(mass > 1e-6) || !lu.isInvertible())
+    {
+      r.determined = false;  // no load, or a response that does not see some direction
+      return r;
+    }
+    r.load.mass = mass;
+    r.load.force_correction = mass * lu.inverse();
+    r.load.offset.head<3>() = r.load.force_correction * x.head<3>();
+  }
+  else
+  {
+    r.load.mass = x(9);
+  }
+  r.load.center_of_mass = (std::abs(r.load.mass) > 1e-9) ? Eigen::Vector3d(x.segment<3>(6) / r.load.mass)
+                                                         : Eigen::Vector3d::Zero();
   return r;
 }
 
@@ -120,6 +157,16 @@ bool loadFtLoad(const std::string &path, FtLoad &load, std::string &error)
     l.offset << force[0], force[1], force[2], torque[0], torque[1], torque[2];
     l.mass = root["mass"].as<double>();
     l.center_of_mass << com[0], com[1], com[2];
+    if (root["force_correction"])
+    {
+      const auto c = root["force_correction"].as<std::vector<double>>();
+      if (c.size() != 9)
+      {
+        error = path + ": force_correction must have 9 values (row-major)";
+        return false;
+      }
+      for (int i = 0; i < 9; ++i) l.force_correction(i / 3, i % 3) = c[i];
+    }
     load = l;
     return true;
   }
@@ -137,6 +184,9 @@ bool saveFtLoad(const std::string &path, const FtLoad &load, std::string &error)
   ss << std::setprecision(17);
   ss << "center_of_mass:\n";
   for (int i = 0; i < 3; ++i) ss << "- " << load.center_of_mass(i) << "\n";
+  // D65, not in ROS 1's file. Row-major.
+  ss << "force_correction:\n";
+  for (int i = 0; i < 9; ++i) ss << "- " << load.force_correction(i / 3, i % 3) << "\n";
   ss << "mass: " << load.mass << "\n";
   ss << "offset:\n  force:\n";
   for (int i = 0; i < 3; ++i) ss << "  - " << load.offset(i) << "\n";

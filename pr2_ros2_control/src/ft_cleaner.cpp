@@ -34,6 +34,7 @@ CallbackReturn FtCleaner::on_init()
     auto_declare<int>("measurement_samples", 500);
     auto_declare<int>("offset_samples", 100);
     auto_declare<double>("max_condition", 100.0);
+    auto_declare<bool>("fit_force_correction", true);  // D65
   }
   catch (const std::exception &e)
   {
@@ -73,6 +74,7 @@ CallbackReturn FtCleaner::on_configure(const rclcpp_lifecycle::State &)
   measurement_samples_ = static_cast<int>(node->get_parameter("measurement_samples").as_int());
   offset_samples_ = static_cast<int>(node->get_parameter("offset_samples").as_int());
   const double max_condition = node->get_parameter("max_condition").as_double();
+  const bool fit_force_correction = node->get_parameter("fit_force_correction").as_bool();
   const auto g = node->get_parameter("gravity_vector").as_double_array();
   if (sensor_name_ == get_node()->get_name())
   {
@@ -98,7 +100,7 @@ CallbackReturn FtCleaner::on_configure(const rclcpp_lifecycle::State &)
 
   {
     std::lock_guard<std::mutex> lock(mutex_);
-    estimator_ = FtLoadEstimator(max_condition);
+    estimator_ = FtLoadEstimator(max_condition, fit_force_correction);
     if (params_file_.empty())
     {
       RCLCPP_WARN(logger, "No params_file: offset, mass and centre of mass are 0 until a calibration "
@@ -284,9 +286,9 @@ void FtCleaner::processMeasurement()
   }
   else
   {
-    RCLCPP_INFO(logger, "Measurement %zu recorded; not determined yet (rank %d of 10, condition %.1f): move the "
+    RCLCPP_INFO(logger, "Measurement %zu recorded; not determined yet (rank %d of %d, condition %.1f): move the "
                 "gripper to a clearly different orientation and hold it still.",
-                estimator_.size(), last_result_.rank, last_result_.condition);
+                estimator_.size(), last_result_.rank, estimator_.unknowns(), last_result_.condition);
   }
 }
 
@@ -321,8 +323,9 @@ void FtCleaner::onRecalibrationStart(const std_srvs::srv::Trigger::Request::Shar
     before_calibration_ = current_load_;
   }
   setMode(RECALIBRATE);
-  RCLCPP_INFO(get_node()->get_logger(), "recalibration started: hold the gripper still in at least 3 clearly "
-              "different orientations, %.1f s each.", time_till_record_ + measurement_samples_ / 1000.0);
+  RCLCPP_INFO(get_node()->get_logger(), "recalibration started: hold the gripper still in at least %d clearly "
+              "different orientations, %.1f s each.", estimator_.unknowns() == 18 ? 4 : 3,
+              time_till_record_ + measurement_samples_ / 1000.0);
   res->success = true;
 }
 
@@ -379,9 +382,12 @@ void FtCleaner::logLoad(const std::string &what, const FtLoad &l)
 {
   RCLCPP_INFO(get_node()->get_logger(),
               "%s: force offset [%.4f, %.4f, %.4f] N, torque offset [%.5f, %.5f, %.5f] Nm, mass %.4f kg, "
-              "centre of mass [%.5f, %.5f, %.5f] m",
+              "centre of mass [%.5f, %.5f, %.5f] m, force correction [%.4f %.4f %.4f; %.4f %.4f %.4f; %.4f %.4f %.4f]",
               what.c_str(), l.offset(0), l.offset(1), l.offset(2), l.offset(3), l.offset(4), l.offset(5), l.mass,
-              l.center_of_mass(0), l.center_of_mass(1), l.center_of_mass(2));
+              l.center_of_mass(0), l.center_of_mass(1), l.center_of_mass(2),
+              l.force_correction(0, 0), l.force_correction(0, 1), l.force_correction(0, 2),
+              l.force_correction(1, 0), l.force_correction(1, 1), l.force_correction(1, 2),
+              l.force_correction(2, 0), l.force_correction(2, 1), l.force_correction(2, 2));
 }
 
 }  // namespace pr2_ros2_control
